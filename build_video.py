@@ -27,34 +27,68 @@ def draw_rtl(draw, xy, text, f, fill, anchor="mm", sw=0):
               stroke_width=sw, stroke_fill=(8,28,24))
 
 def commons_photo(query, filename):
-    """Fetch a freely licensed Wikimedia Commons thumbnail and attribution."""
-    params = {
-        "action":"query", "format":"json", "generator":"search",
-        "gsrnamespace":6, "gsrlimit":8, "gsrsearch":query,
-        "prop":"imageinfo", "iiprop":"url|extmetadata", "iiurlwidth":760
+    """Fetch a freely licensed Wikimedia Commons thumbnail with robust search fallbacks."""
+    alternatives = {
+        "papaya ripe fruit": ["papaya fruit", "Carica papaya fruit", "papaya cut fruit"],
+        "banana bunch ripe fruit": ["banana fruit bunch", "bananas fruit", "banana plant fruit"],
+        "mango ripe fruit sliced": ["mango fruit", "mango sliced", "Mangifera indica fruit"],
+        "sapodilla chikoo fruit cut": ["sapodilla fruit", "chikoo fruit", "Manilkara zapota fruit"],
+        "fig fruit fresh cut": ["fig fruit", "fresh figs", "Ficus carica fruit"]
     }
-    url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params)
-    req = urllib.request.Request(url, headers={"User-Agent":"PirsahrabAgricultureVideo/1.0 (educational video)"})
-    with urllib.request.urlopen(req, timeout=30) as response:
-        data=json.loads(response.read().decode("utf-8"))
-    pages=(data.get("query") or {}).get("pages") or {}
-    choices=[]
-    for page in pages.values():
-        info=(page.get("imageinfo") or [{}])[0]
-        thumb=info.get("thumburl") or info.get("url")
-        if thumb and thumb.lower().split("?")[0].endswith((".jpg",".jpeg",".png",".webp")):
-            meta=info.get("extmetadata") or {}
-            artist=(meta.get("Artist") or {}).get("value","Wikimedia Commons contributor")
-            license_name=(meta.get("LicenseShortName") or {}).get("value","license listed on Commons")
-            page_url=(meta.get("ImageDescription") or {}).get("source") or info.get("descriptionurl","https://commons.wikimedia.org/")
-            choices.append((thumb,artist,license_name,page_url))
-    if not choices: raise RuntimeError("No suitable Commons photo found for: "+query)
-    thumb,artist,license_name,page_url=choices[0]
-    req=urllib.request.Request(thumb,headers={"User-Agent":"PirsahrabAgricultureVideo/1.0"})
-    with urllib.request.urlopen(req,timeout=45) as response:
-        raw=response.read()
-    with open(filename,"wb") as out: out.write(raw)
-    return {"query":query,"artist":artist,"license":license_name,"source":page_url}
+    queries = [query] + alternatives.get(query, [])
+    headers = {"User-Agent": "PirsahrabAgricultureVideo/1.1 (educational video; contact: video@example.org)"}
+    for term in queries:
+        try:
+            search_params = {
+                "action": "query", "format": "json", "formatversion": 2,
+                "list": "search", "srnamespace": 6, "srlimit": 12,
+                "srsearch": term
+            }
+            search_url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(search_params)
+            req = urllib.request.Request(search_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=30) as response:
+                search_data = json.loads(response.read().decode("utf-8"))
+            titles = [item["title"] for item in search_data.get("query", {}).get("search", [])]
+            if not titles:
+                continue
+            info_params = {
+                "action": "query", "format": "json", "formatversion": 2,
+                "titles": "|".join(titles), "prop": "imageinfo",
+                "iiprop": "url|extmetadata", "iiurlwidth": 900
+            }
+            info_url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(info_params)
+            req = urllib.request.Request(info_url, headers=headers)
+            with urllib.request.urlopen(req, timeout=30) as response:
+                info_data = json.loads(response.read().decode("utf-8"))
+            for page in info_data.get("query", {}).get("pages", []):
+                infos = page.get("imageinfo") or []
+                if not infos:
+                    continue
+                info = infos[0]
+                thumb = info.get("thumburl") or info.get("url")
+                if not thumb:
+                    continue
+                try:
+                    req = urllib.request.Request(thumb, headers=headers)
+                    with urllib.request.urlopen(req, timeout=45) as response:
+                        raw = response.read()
+                    from io import BytesIO
+                    check = Image.open(BytesIO(raw))
+                    check.verify()
+                    with open(filename, "wb") as out:
+                        out.write(raw)
+                    meta = info.get("extmetadata") or {}
+                    artist = (meta.get("Artist") or {}).get("value", "Wikimedia Commons contributor")
+                    license_name = (meta.get("LicenseShortName") or {}).get("value", "see source page")
+                    return {
+                        "query": term, "artist": artist, "license": license_name,
+                        "source": info.get("descriptionurl", "https://commons.wikimedia.org/")
+                    }
+                except Exception:
+                    continue
+        except Exception as exc:
+            print(f"Commons search retry for '{term}': {exc}")
+    raise RuntimeError("Could not retrieve a usable Wikimedia Commons image for: " + query)
 
 def cover_photo(path, size):
     im=Image.open(path).convert("RGB")
