@@ -1,6 +1,7 @@
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 import os, math, wave, subprocess, json, urllib.parse, urllib.request
 import numpy as np
+import time
 import arabic_reshaper
 from bidi.algorithm import get_display
 
@@ -26,8 +27,59 @@ def draw_rtl(draw, xy, text, f, fill, anchor="mm", sw=0):
     draw.text(xy, rtl(text), font=f, fill=fill, anchor=anchor,
               stroke_width=sw, stroke_fill=(8,28,24))
 
+AI_LAST_REQUEST = 0.0
+
+def ai_generated_photo(prompt, filename):
+    """Generate an original AI image with Pollinations Classic free endpoint.
+    The unauthenticated endpoint is rate-limited; retry-after is respected.
+    """
+    global AI_LAST_REQUEST
+    from io import BytesIO
+    safe_prompt = urllib.parse.quote(prompt)
+    url = f"https://image.pollinations.ai/prompt/{safe_prompt}?width=768&height=432&nologo=true"
+    # Public free endpoint documents a low per-IP rate. Leave a safety margin.
+    wait = 46 - (time.monotonic() - AI_LAST_REQUEST)
+    if wait > 0:
+        time.sleep(wait)
+    headers = {"User-Agent": "PirsahrabEducationalVideo/2.0"}
+    last_error = None
+    for attempt in range(3):
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=150) as response:
+                raw = response.read()
+            check = Image.open(BytesIO(raw)).convert("RGB")
+            if check.width < 256 or check.height < 256:
+                raise RuntimeError("AI image response was too small")
+            check.save(filename, "JPEG", quality=92)
+            AI_LAST_REQUEST = time.monotonic()
+            return {"query": prompt, "artist": "Pollinations AI image generation",
+                    "license": "Generated image; service terms apply",
+                    "source": "https://image.pollinations.ai/"}
+        except Exception as exc:
+            last_error = exc
+            retry = getattr(exc, "headers", {}).get("Retry-After") if hasattr(exc, "headers") else None
+            try:
+                delay = max(46, int(retry)) if retry else 46
+            except Exception:
+                delay = 46
+            if attempt < 2:
+                time.sleep(delay)
+    print(f"AI image generation unavailable for '{prompt}': {last_error}")
+    return None
+
 def commons_photo(query, filename):
     """Fetch a freely licensed Wikimedia Commons thumbnail with robust search fallbacks."""
+    ai_prompts = {
+        "papaya ripe fruit": "photorealistic ripe papaya fruit, one whole papaya and one cut open showing vivid orange flesh and black seeds, tropical orchard, natural daylight, cinematic agricultural photography, no text",
+        "banana bunch ripe fruit": "photorealistic ripe banana bunch hanging on banana plant in lush tropical orchard, cinematic natural daylight, no text",
+        "mango ripe fruit sliced": "photorealistic ripe golden red mangoes, one sliced showing juicy yellow flesh, tropical leaves, cinematic food photography, no text",
+        "sapodilla chikoo fruit cut": "photorealistic sapodilla chikoo fruits, whole and cut open showing brown sweet flesh, tropical leaves, natural light, no text",
+        "fig fruit fresh cut": "photorealistic fresh purple and green figs, some cut open showing red interior, fig tree leaves, cinematic macro photography, no text"
+    }
+    generated = ai_generated_photo(ai_prompts.get(query, query + ", photorealistic agricultural photography, no text"), filename)
+    if generated:
+        return generated
     alternatives = {
         "papaya ripe fruit": ["papaya fruit", "Carica papaya fruit", "papaya cut fruit"],
         "banana bunch ripe fruit": ["banana fruit bunch", "bananas fruit", "banana plant fruit"],
@@ -167,22 +219,36 @@ def main():
       ("انجیر","میوه‌ای شیرین و ارزشمند که تازه و خشک مصرف می‌شود و با مدیریت آب قابل کشت است.", "fig fruit fresh cut")
     ]
     credits=[]
+    os.makedirs("ai_photos", exist_ok=True)
+    ai_scene_prompts = {
+      "landscape": "cinematic photorealistic aerial view of a lush agricultural landscape in Pirsahrab, southern Iran, green orchards, fertile fields, distant low hills, warm golden morning light, documentary film, no text",
+      "drip": "cinematic photorealistic close-up of modern drip irrigation tubes watering the roots of healthy fruit trees in a sunny orchard, water droplets visible, no text",
+      "sprinkler": "cinematic photorealistic agricultural field with modern sprinkler irrigation spraying fine arcs of water over green crops, golden sunlight, no text",
+      "surface": "cinematic photorealistic view of orderly irrigation furrows and modern drip tape in a cultivated field, healthy crops, no text",
+      "technology": "cinematic photorealistic smart agriculture scene, agricultural drone scanning a green orchard, small field robot and digital crop monitoring sensors, realistic not futuristic fantasy, no text"
+    }
+    ai_scene_files = {}
+    for key, prompt in ai_scene_prompts.items():
+        result = ai_generated_photo(prompt, f"ai_photos/{key}.jpg")
+        if result:
+            ai_scene_files[key] = f"ai_photos/{key}.jpg"
+
     for name,desc,q in fruit_specs:
         safe={"پاپایا":"papaya","موز":"banana","انبه":"mango","چیکو":"chikoo","انجیر":"fig"}[name]
         credits.append(commons_photo(q,f"fruit_photos/{safe}.jpg"))
 
     scenes=[
       ("بسم الله الرحمن الرحیم","موضوع: هوش مصنوعی در کشاورزی | بخش پیرسهراب",None),
-      ("پیرسهراب؛ سرزمین حاصلخیز","زمین‌های حاصلخیز و آب‌وهوای گرم منطقه، ظرفیت ارزشمندی برای باغداری و کشت محصولات گرمسیری فراهم می‌کند.",None),
+      ("پیرسهراب؛ سرزمین حاصلخیز","زمین‌های حاصلخیز و آب‌وهوای گرم منطقه، ظرفیت ارزشمندی برای باغداری و کشت محصولات گرمسیری فراهم می‌کند.",ai_scene_files.get("landscape")),
       ("پاپایا",fruit_specs[0][1],"fruit_photos/papaya.jpg"),
       ("موز",fruit_specs[1][1],"fruit_photos/banana.jpg"),
       ("انبه",fruit_specs[2][1],"fruit_photos/mango.jpg"),
       ("چیکو",fruit_specs[3][1],"fruit_photos/chikoo.jpg"),
       ("انجیر",fruit_specs[4][1],"fruit_photos/fig.jpg"),
-      ("آبیاری قطره‌ای","آب مستقیماً و آرام به محدوده ریشه می‌رسد؛ روشی مناسب برای کاهش هدررفت آب در باغ‌ها.",None),
-      ("آبیاری بارانی","آب به شکل قطره‌های باران پخش می‌شود؛ انتخاب نازل و زمان آبیاری باید با باد و نوع کشت هماهنگ باشد.",None),
-      ("آبیاری سطحی و نوین","جوی و پشته، نوار تیپ و سامانه‌های زمان‌بندی‌شده؛ روش مناسب با توجه به خاک، شیب زمین و دسترسی آب انتخاب می‌شود.",None),
-      ("هوش مصنوعی در خدمت کشاورز","حسگرهای خاک، پیش‌بینی هوا و پهپادها می‌توانند به تشخیص تنش گیاه، آفات و زمان مناسب آبیاری کمک کنند.",None),
+      ("آبیاری قطره‌ای","آب مستقیماً و آرام به محدوده ریشه می‌رسد؛ روشی مناسب برای کاهش هدررفت آب در باغ‌ها.",ai_scene_files.get("drip")),
+      ("آبیاری بارانی","آب به شکل قطره‌های باران پخش می‌شود؛ انتخاب نازل و زمان آبیاری باید با باد و نوع کشت هماهنگ باشد.",ai_scene_files.get("sprinkler")),
+      ("آبیاری سطحی و نوین","جوی و پشته، نوار تیپ و سامانه‌های زمان‌بندی‌شده؛ روش مناسب با توجه به خاک، شیب زمین و دسترسی آب انتخاب می‌شود.",ai_scene_files.get("surface")),
+      ("هوش مصنوعی در خدمت کشاورز","حسگرهای خاک، پیش‌بینی هوا و پهپادها می‌توانند به تشخیص تنش گیاه، آفات و زمان مناسب آبیاری کمک کنند.",ai_scene_files.get("technology")),
       ("پیرسهراب؛ آینده‌ای پربار","با مدیریت علمی آب و خاک، انتخاب نهال مناسب و بهره‌گیری از فناوری، می‌توان کشاورزی پایدارتر و پربارتری داشت.",None)
     ]
     for i,(title,desc,photo) in enumerate(scenes):
