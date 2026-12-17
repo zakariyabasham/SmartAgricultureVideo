@@ -1,12 +1,15 @@
-from PIL import Image, ImageDraw, ImageFont
-import os, math, wave, struct, subprocess
+from PIL import Image, ImageDraw, ImageFont, ImageOps
+import os, math, wave, subprocess, json, urllib.parse, urllib.request
 import numpy as np
 import arabic_reshaper
 from bidi.algorithm import get_display
 
-W, H, FPS, SECONDS = 1280, 720, 30, 10
+W, H, FPS = 1280, 720, 30
+DURATION = 60
+SCENE_SECONDS = 5
 OUT = "agriculture_pirsahrab.mp4"
 os.makedirs("frames", exist_ok=True)
+os.makedirs("fruit_photos", exist_ok=True)
 
 def font(size, bold=False):
     candidates = [
@@ -17,119 +20,165 @@ def font(size, bold=False):
         if os.path.exists(p): return ImageFont.truetype(p, size)
     return ImageFont.load_default()
 
-def rtl(s):
-    return get_display(arabic_reshaper.reshape(s))
+def rtl(s): return get_display(arabic_reshaper.reshape(s))
 
-def draw_center(d, y, text, f, fill, sw=0):
-    d.text((W//2, y), rtl(text), font=f, fill=fill, anchor="mm",
-           stroke_width=sw, stroke_fill=(10,35,28))
+def draw_rtl(draw, xy, text, f, fill, anchor="mm", sw=0):
+    draw.text(xy, rtl(text), font=f, fill=fill, anchor=anchor,
+              stroke_width=sw, stroke_fill=(8,28,24))
 
-def scene(i):
-    palettes = [
-        ((12,35,43),(36,105,66)), ((10,35,53),(22,100,74)),
-        ((16,39,48),(42,105,63)), ((18,40,52),(25,94,65)),
-        ((10,45,55),(20,110,82)), ((36,64,35),(176,139,52))
-    ]
-    top, bottom = palettes[i]
-    im = Image.new("RGB",(W,H))
-    pix = im.load()
+def commons_photo(query, filename):
+    """Fetch a freely licensed Wikimedia Commons thumbnail and attribution."""
+    params = {
+        "action":"query", "format":"json", "generator":"search",
+        "gsrnamespace":6, "gsrlimit":8, "gsrsearch":query,
+        "prop":"imageinfo", "iiprop":"url|extmetadata", "iiurlwidth":760
+    }
+    url = "https://commons.wikimedia.org/w/api.php?" + urllib.parse.urlencode(params)
+    req = urllib.request.Request(url, headers={"User-Agent":"PirsahrabAgricultureVideo/1.0 (educational video)"})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        data=json.loads(response.read().decode("utf-8"))
+    pages=(data.get("query") or {}).get("pages") or {}
+    choices=[]
+    for page in pages.values():
+        info=(page.get("imageinfo") or [{}])[0]
+        thumb=info.get("thumburl") or info.get("url")
+        if thumb and thumb.lower().split("?")[0].endswith((".jpg",".jpeg",".png",".webp")):
+            meta=info.get("extmetadata") or {}
+            artist=(meta.get("Artist") or {}).get("value","Wikimedia Commons contributor")
+            license_name=(meta.get("LicenseShortName") or {}).get("value","license listed on Commons")
+            page_url=(meta.get("ImageDescription") or {}).get("source") or info.get("descriptionurl","https://commons.wikimedia.org/")
+            choices.append((thumb,artist,license_name,page_url))
+    if not choices: raise RuntimeError("No suitable Commons photo found for: "+query)
+    thumb,artist,license_name,page_url=choices[0]
+    req=urllib.request.Request(thumb,headers={"User-Agent":"PirsahrabAgricultureVideo/1.0"})
+    with urllib.request.urlopen(req,timeout=45) as response:
+        raw=response.read()
+    with open(filename,"wb") as out: out.write(raw)
+    return {"query":query,"artist":artist,"license":license_name,"source":page_url}
+
+def cover_photo(path, size):
+    im=Image.open(path).convert("RGB")
+    return ImageOps.fit(im,size,method=Image.Resampling.LANCZOS,centering=(0.5,0.5))
+
+def gradient():
+    im=Image.new("RGB",(W,H)); p=im.load()
+    top=(10,35,43); bottom=(35,105,66)
     for y in range(H):
-        t=y/H
-        c=tuple(int(top[k]*(1-t)+bottom[k]*t) for k in range(3))
-        for x in range(W): pix[x,y]=c
+        t=y/H; c=tuple(int(top[k]*(1-t)+bottom[k]*t) for k in range(3))
+        for x in range(W): p[x,y]=c
     d=ImageDraw.Draw(im,"RGBA")
-    # distant hills and crop rows
-    d.ellipse((-180,260,650,650), fill=(31,92,57,180))
-    d.ellipse((520,240,1480,680), fill=(25,82,52,190))
+    d.ellipse((-250,340,700,850),fill=(34,91,55,180))
+    d.ellipse((570,300,1500,830),fill=(25,78,49,190))
     for n in range(12):
-        y=430+n*24
-        d.arc((-250,y-90,1530,y+280), 5,175, fill=(150,190,92,120), width=5)
-    # sun
-    d.ellipse((1000,75,1110,185), fill=(255,213,112,220))
-    # scene-specific simple iconography
-    if i == 1: # drone
-        d.line((550,250,730,250), fill=(225,240,230,255), width=12)
-        d.rounded_rectangle((615,225,670,275),12,fill=(220,235,230,255))
-        for x in (560,720):
-            d.line((x,240,x-35,205),fill=(230,240,230,255),width=7)
-            d.arc((x-75,175,x+5,220),180,360,fill=(230,240,230,255),width=5)
-        d.line((640,275,640,335),fill=(120,220,240,220),width=4)
-    elif i == 2: # tractor / robot
-        d.rounded_rectangle((480,310,790,440),30,fill=(224,166,45,255))
-        d.rectangle((650,250,750,330),fill=(214,230,218,255))
-        for x in (540,740):
-            d.ellipse((x-55,390,x+55,500),fill=(22,30,27,255),outline=(190,190,160,255),width=8)
-        d.line((790,400,900,450),fill=(225,200,100,255),width=12)
-    elif i == 3: # plant scan
-        d.line((640,450,640,270),fill=(110,230,150,255),width=14)
-        d.ellipse((520,285,650,365),fill=(90,210,120,255))
-        d.ellipse((640,330,770,410),fill=(65,180,100,255))
-        d.arc((470,220,810,500),190,350,fill=(90,220,255,255),width=8)
-        d.ellipse((610,240,670,300),outline=(90,220,255,255),width=6)
-    elif i == 4: # irrigation
-        for x in (430,640,850):
-            d.line((x,270,x,420),fill=(210,230,230,255),width=9)
-            d.arc((x-95,285,x+95,455),10,170,fill=(90,200,255,220),width=8)
-            for k in range(5):
-                xx=x-70+k*35
-                d.line((xx,390,xx-12,430),fill=(90,190,255,200),width=4)
-    elif i == 5: # harvest basket
-        d.polygon([(500,330),(780,330),(740,470),(540,470)],fill=(180,115,48,255))
-        for x,y in [(560,300),(620,270),(680,300),(730,275),(650,330)]:
-            d.ellipse((x-35,y-35,x+35,y+35),fill=(245,190,45,255))
-    # titles
-    titles = [
-      "بسم الله الرحمن الرحیم",
-      "پایش هوشمند مزارع با پهپاد",
-      "کاشت دقیق با ماشین‌آلات هوشمند",
-      "تشخیص زودهنگام آفات و بیماری‌ها",
-      "آبیاری هوشمند؛ آب کمتر، بهره‌وری بیشتر",
-      "آینده‌ای پربار برای کشاورزی پیرسهراب"
-    ]
-    draw_center(d,85,titles[i],font(39,True),(255,255,255,255),1)
-    if i == 0:
-        draw_center(d,145,"موضوع: هوش مصنوعی در کشاورزی",font(31,True),(255,224,145,255))
-        draw_center(d,195,"بخش پیرسهراب",font(30,True),(255,255,255,255))
+        y=470+n*22
+        d.arc((-250,y-90,1530,y+280),5,175,fill=(150,190,92,115),width=4)
+    d.ellipse((1020,65,1120,165),fill=(255,214,115,220))
+    return im
+
+def make_scene(index, title, description, photo=None, kicker="کشاورزی و ظرفیت‌های پیرسهراب"):
+    im=gradient()
+    d=ImageDraw.Draw(im,"RGBA")
+    # dark translucent information panel on the left
+    d.rounded_rectangle((45,165,625,590),radius=28,fill=(0,0,0,155),outline=(255,255,255,45),width=2)
+    draw_rtl(d,(335,220),title,font(42,True),(255,230,150,255))
+    # wrap description into short readable lines
+    words=description.split()
+    lines=[]; line=""
+    for word in words:
+        trial=(line+" "+word).strip()
+        if len(trial)>34 and line:
+            lines.append(line); line=word
+        else: line=trial
+    if line: lines.append(line)
+    y=300
+    for part in lines[:6]:
+        draw_rtl(d,(335,y),part,font(25),(255,255,255,255))
+        y+=48
+    if photo and os.path.exists(photo):
+        pic=cover_photo(photo,(540,430))
+        mask=Image.new("L",pic.size,0)
+        md=ImageDraw.Draw(mask); md.rounded_rectangle((0,0,539,429),radius=28,fill=255)
+        im.paste(pic,(690,175),mask)
+        ImageDraw.Draw(im).rounded_rectangle((690,175,1230,605),radius=28,outline=(255,255,255,230),width=4)
     else:
-        draw_center(d,150,"فناوری در خدمت زمین، آب و کشاورز",font(25),(225,245,230,255))
-    d.rounded_rectangle((30,650,1250,690),18,fill=(0,0,0,100))
-    draw_center(d,670,"هوش مصنوعی در کشاورزی | بخش پیرسهراب",font(20),(255,255,255,230))
+        # Simple crop-row visual for non-photo agriculture scenes.
+        dd=ImageDraw.Draw(im,"RGBA")
+        for n in range(8):
+            x=735+n*62
+            dd.line((x,250,x-35,590),fill=(160,220,125,210),width=9)
+    d=ImageDraw.Draw(im,"RGBA")
+    d.rounded_rectangle((30,650,1250,694),18,fill=(0,0,0,130))
+    draw_rtl(d,(640,672),kicker,font(20),(255,255,255,240))
     return im.convert("RGB")
 
 def make_music(path):
     rate=44100
-    t=np.arange(rate*60)/rate
-    # Original gentle ambient instrumental: soft layered sine tones.
-    signal=(0.10*np.sin(2*np.pi*220*t)+0.07*np.sin(2*np.pi*277.18*t)+
-            0.06*np.sin(2*np.pi*329.63*t)+0.035*np.sin(2*np.pi*440*t))
-    fade=np.minimum(1,np.minimum(t/2,(60-t)/2)).clip(0,1)
-    signal=signal*fade
+    t=np.arange(rate*DURATION)/rate
+    # Original instrumental ambient tones; no vocals or copyrighted recording.
+    melody=(0.095*np.sin(2*np.pi*220*t)+0.068*np.sin(2*np.pi*277.18*t)+
+            0.058*np.sin(2*np.pi*329.63*t)+0.032*np.sin(2*np.pi*440*t))
+    pulse=0.82+0.18*np.sin(2*np.pi*0.12*t)
+    fade=np.minimum(1,np.minimum(t/2,(DURATION-t)/2)).clip(0,1)
+    signal=melody*pulse*fade
     with wave.open(path,"wb") as w:
         w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
         w.writeframes((signal*32767).astype("<i2").tobytes())
 
 def main():
-    for i in range(6):
-        scene(i).save(f"frames/scene_{i}.png")
-    # Each still becomes a 10-second gently animated zoom/pan shot.
+    fruit_specs=[
+      ("پاپایا","میوه‌ای گرمسیری با گوشت نارنجی و طعمی شیرین؛ مناسب مصرف تازه و فرآوری.", "papaya ripe fruit"),
+      ("موز","محصولی پرمصرف و انرژی‌بخش؛ کشت آن به گرما، آب کافی و مدیریت مناسب نیاز دارد.", "banana bunch ripe fruit"),
+      ("انبه","میوه‌ای خوش‌عطر و محبوب مناطق گرم؛ کیفیت محصول به رقم، خاک و آبیاری وابسته است.", "mango ripe fruit sliced"),
+      ("چیکو","میوه‌ای گرمسیری با گوشت شیرین و قهوه‌ای؛ در مناطق گرم و بدون سرمای شدید رشد می‌کند.", "sapodilla chikoo fruit cut"),
+      ("انجیر","میوه‌ای شیرین و ارزشمند که تازه و خشک مصرف می‌شود و با مدیریت آب قابل کشت است.", "fig fruit fresh cut")
+    ]
+    credits=[]
+    for name,desc,q in fruit_specs:
+        safe={"پاپایا":"papaya","موز":"banana","انبه":"mango","چیکو":"chikoo","انجیر":"fig"}[name]
+        credits.append(commons_photo(q,f"fruit_photos/{safe}.jpg"))
+
+    scenes=[
+      ("بسم الله الرحمن الرحیم","موضوع: هوش مصنوعی در کشاورزی | بخش پیرسهراب",None),
+      ("پیرسهراب؛ سرزمین حاصلخیز","زمین‌های حاصلخیز و آب‌وهوای گرم منطقه، ظرفیت ارزشمندی برای باغداری و کشت محصولات گرمسیری فراهم می‌کند.",None),
+      ("پاپایا",fruit_specs[0][1],"fruit_photos/papaya.jpg"),
+      ("موز",fruit_specs[1][1],"fruit_photos/banana.jpg"),
+      ("انبه",fruit_specs[2][1],"fruit_photos/mango.jpg"),
+      ("چیکو",fruit_specs[3][1],"fruit_photos/chikoo.jpg"),
+      ("انجیر",fruit_specs[4][1],"fruit_photos/fig.jpg"),
+      ("آبیاری قطره‌ای","آب مستقیماً و آرام به محدوده ریشه می‌رسد؛ روشی مناسب برای کاهش هدررفت آب در باغ‌ها.",None),
+      ("آبیاری بارانی","آب به شکل قطره‌های باران پخش می‌شود؛ انتخاب نازل و زمان آبیاری باید با باد و نوع کشت هماهنگ باشد.",None),
+      ("آبیاری سطحی و نوین","جوی و پشته، نوار تیپ و سامانه‌های زمان‌بندی‌شده؛ روش مناسب با توجه به خاک، شیب زمین و دسترسی آب انتخاب می‌شود.",None),
+      ("هوش مصنوعی در خدمت کشاورز","حسگرهای خاک، پیش‌بینی هوا و پهپادها می‌توانند به تشخیص تنش گیاه، آفات و زمان مناسب آبیاری کمک کنند.",None),
+      ("پیرسهراب؛ آینده‌ای پربار","با مدیریت علمی آب و خاک، انتخاب نهال مناسب و بهره‌گیری از فناوری، می‌توان کشاورزی پایدارتر و پربارتری داشت.",None)
+    ]
+    for i,(title,desc,photo) in enumerate(scenes):
+        if i==0:
+            desc="بسم الله الرحمن الرحیم\nموضوع: هوش مصنوعی در کشاورزی\nبخش پیرسهراب"
+        make_scene(i,title,desc,photo).save(f"frames/scene_{i:02d}.png")
+
+    with open("PHOTO_CREDITS.txt","w",encoding="utf-8") as f:
+        f.write("تصاویر میوه‌ها از Wikimedia Commons دریافت شده‌اند. مشخصات و مجوز هر تصویر:\n\n")
+        for item in credits:
+            f.write(f"{item['query']}\nپدیدآور: {item['artist']}\nمجوز: {item['license']}\nمنبع: {item['source']}\n\n")
+
     inputs=[]
-    for i in range(6):
-        inputs += ["-loop","1","-t",str(SECONDS),"-i",f"frames/scene_{i}.png"]
+    for i in range(len(scenes)):
+        inputs += ["-loop","1","-t",str(SCENE_SECONDS),"-i",f"frames/scene_{i:02d}.png"]
     filters=[]
-    for i in range(6):
+    for i in range(len(scenes)):
         filters.append(
-          f"[{i}:v]scale=1440:810,zoompan=z='min(zoom+0.0007,1.07)':"
-          f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={FPS*SECONDS}:"
+          f"[{i}:v]scale=1440:810,zoompan=z='min(zoom+0.0008,1.06)':"
+          f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={FPS*SCENE_SECONDS}:"
           f"s={W}x{H}:fps={FPS},setsar=1,format=yuv420p[v{i}]"
         )
-    concat="".join(f"[v{i}]" for i in range(6))+f"concat=n=6:v=1:a=0[vout]"
-    cmd=["ffmpeg","-y",*inputs,"-filter_complex",";".join(filters)+ ";"+concat,
+    concat="".join(f"[v{i}]" for i in range(len(scenes)))+f"concat=n={len(scenes)}:v=1:a=0[vout]"
+    cmd=["ffmpeg","-y",*inputs,"-filter_complex",";".join(filters)+";"+concat,
          "-map","[vout]","-r",str(FPS),"-c:v","libx264","-preset","medium",
          "-crf","20","-pix_fmt","yuv420p","-an","video_silent.mp4"]
     subprocess.run(cmd,check=True)
     make_music("original_ambient.wav")
     subprocess.run(["ffmpeg","-y","-i","video_silent.mp4","-i","original_ambient.wav",
       "-c:v","copy","-c:a","aac","-b:a","160k","-shortest","-movflags","+faststart",OUT],check=True)
-    print(f"Created {OUT}")
+    print(f"Created {OUT} with {len(scenes)} scenes, duration {len(scenes)*SCENE_SECONDS}s")
 
 if __name__=="__main__": main()
