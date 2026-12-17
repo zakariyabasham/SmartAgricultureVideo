@@ -1,9 +1,7 @@
-from PIL import Image, ImageDraw, ImageFont, ImageOps
+from PIL import Image, ImageDraw, ImageFont, ImageOps, features
 import os, math, wave, subprocess, json, urllib.parse, urllib.request
 import numpy as np
 import time
-import arabic_reshaper
-from bidi.algorithm import get_display
 
 W, H, FPS = 1280, 720, 30
 DURATION = 60
@@ -17,15 +15,28 @@ def font(size, bold=False):
         "/usr/share/fonts/truetype/noto/NotoSansArabic-Bold.ttf" if bold else "/usr/share/fonts/truetype/noto/NotoSansArabic-Regular.ttf",
         "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf" if bold else "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
     ]
+    layout = ImageFont.Layout.RAQM if features.check("raqm") else ImageFont.Layout.BASIC
     for p in candidates:
-        if os.path.exists(p): return ImageFont.truetype(p, size)
+        if os.path.exists(p):
+            return ImageFont.truetype(p, size, layout_engine=layout)
     return ImageFont.load_default()
 
-def rtl(s): return get_display(arabic_reshaper.reshape(s))
+def rtl(s):
+    # Keep Persian in logical Unicode order. RAQM performs shaping and bidi layout at draw time.
+    return s
 
 def draw_rtl(draw, xy, text, f, fill, anchor="mm", sw=0):
-    draw.text(xy, rtl(text), font=f, fill=fill, anchor=anchor,
-              stroke_width=sw, stroke_fill=(8,28,24))
+    if features.check("raqm"):
+        draw.text(xy, text, font=f, fill=fill, anchor=anchor,
+                  direction="rtl", language="fa", stroke_width=sw,
+                  stroke_fill=(8,28,24))
+    else:
+        # Basic-layout fallback: use Arabic presentation forms without reversing words.
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+        draw.text(xy, get_display(arabic_reshaper.reshape(text)), font=f,
+                  fill=fill, anchor=anchor, stroke_width=sw,
+                  stroke_fill=(8,28,24))
 
 AI_LAST_REQUEST = 0.0
 
@@ -220,7 +231,7 @@ def make_scene(index, title, description, photo=None, kicker="کشاورزی و 
         desc_font = font(23)
         for word in words:
             candidate = (line + " " + word).strip()
-            if line and d.textbbox((0, 0), rtl(candidate), font=desc_font)[2] > max_width:
+            if line and d.textbbox((0, 0), candidate, font=desc_font, direction="rtl", language="fa")[2] if features.check("raqm") else d.textbbox((0, 0), rtl(candidate), font=desc_font)[2] > max_width:
                 lines.append(line)
                 line = word
             else:
