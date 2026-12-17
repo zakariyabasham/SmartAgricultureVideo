@@ -7,7 +7,7 @@ from bidi.algorithm import get_display
 
 W, H, FPS = 1280, 720, 30
 DURATION = 60
-SCENE_SECONDS = 5
+SCENE_SECONDS = 5.42
 OUT = "agriculture_pirsahrab.mp4"
 os.makedirs("frames", exist_ok=True)
 os.makedirs("fruit_photos", exist_ok=True)
@@ -325,7 +325,7 @@ def main():
                    "-i", f"frames/scene_{i:02d}.png"]
         filters.append(
             f"[{i}:v]scale=1440:810,zoompan=z='min(zoom+0.00055,1.08)':"
-            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={FPS*SCENE_SECONDS}:"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={int(FPS*SCENE_SECONDS)}:"
             f"s={W}x{H}:fps={FPS},setsar=1,format=yuv420p[v{i}]"
         )
     chain = "[v0]"
