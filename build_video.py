@@ -263,7 +263,7 @@ def main():
 
     inputs=[]
     for i in range(len(scenes)):
-        inputs += ["-loop","1","-t",str(SCENE_SECONDS),"-i",f"frames/scene_{i:02d}.png"]
+        inputs += ["-i",f"frames/scene_{i:02d}.png"]  # one still frame; zoompan creates exactly SCENE_SECONDS of video
     filters=[]
     for i in range(len(scenes)):
         filters.append(
