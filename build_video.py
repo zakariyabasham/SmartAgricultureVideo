@@ -162,53 +162,108 @@ def gradient():
     return im
 
 def make_scene(index, title, description, photo=None, kicker="کشاورزی و ظرفیت‌های پیرسهراب"):
-    im=gradient()
-    d=ImageDraw.Draw(im,"RGBA")
-    # dark translucent information panel on the left
-    d.rounded_rectangle((45,165,625,590),radius=28,fill=(0,0,0,155),outline=(255,255,255,45),width=2)
-    draw_rtl(d,(335,220),title,font(42,True),(255,230,150,255))
-    # wrap description into short readable lines
-    words=description.split()
-    lines=[]; line=""
-    for word in words:
-        trial=(line+" "+word).strip()
-        if len(trial)>34 and line:
-            lines.append(line); line=word
-        else: line=trial
-    if line: lines.append(line)
-    y=300
-    for part in lines[:6]:
-        draw_rtl(d,(335,y),part,font(25),(255,255,255,255))
-        y+=48
+    # Full-frame cinematic composition: no side-by-side slide/card layout.
     if photo and os.path.exists(photo):
-        pic=cover_photo(photo,(540,430))
-        mask=Image.new("L",pic.size,0)
-        md=ImageDraw.Draw(mask); md.rounded_rectangle((0,0,539,429),radius=28,fill=255)
-        im.paste(pic,(690,175),mask)
-        ImageDraw.Draw(im).rounded_rectangle((690,175,1230,605),radius=28,outline=(255,255,255,230),width=4)
+        im = cover_photo(photo, (W, H)).convert("RGBA")
     else:
-        # Simple crop-row visual for non-photo agriculture scenes.
-        dd=ImageDraw.Draw(im,"RGBA")
-        for n in range(8):
-            x=735+n*62
-            dd.line((x,250,x-35,590),fill=(160,220,125,210),width=9)
-    d=ImageDraw.Draw(im,"RGBA")
-    d.rounded_rectangle((30,650,1250,694),18,fill=(0,0,0,130))
-    draw_rtl(d,(640,672),kicker,font(20),(255,255,255,240))
+        im = gradient().convert("RGBA")
+    # Dark cinematic veil and subtle vignette keep Persian text readable.
+    shade = Image.new("RGBA", (W, H), (0, 0, 0, 72))
+    im = Image.alpha_composite(im, shade)
+    vignette = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    vd = ImageDraw.Draw(vignette)
+    vd.rectangle((0, 0, W, 115), fill=(0, 0, 0, 65))
+    vd.rectangle((0, 475, W, H), fill=(0, 0, 0, 150))
+    im = Image.alpha_composite(im, vignette)
+    d = ImageDraw.Draw(im, "RGBA")
+
+    # Fine glowing particles add a subtle celestial atmosphere without obscuring imagery.
+    for n in range(34):
+        x = (n * 197 + index * 83) % W
+        y = (n * 113 + index * 47) % H
+        r = 1 + (n % 3)
+        d.ellipse((x-r, y-r, x+r, y+r), fill=(225, 238, 255, 115))
+
+    if index == 0:
+        # Dedicated title frame: three clean, separate RTL lines.
+        d.rounded_rectangle((145, 145, 1135, 565), radius=42,
+                            fill=(3, 17, 29, 158), outline=(255, 255, 255, 105), width=2)
+        draw_rtl(d, (640, 235), "بسم الله الرحمن الرحیم", font(48, True), (255, 239, 190, 255))
+        draw_rtl(d, (640, 355), "موضوع: هوش مصنوعی در کشاورزی", font(43, True), (255, 255, 255, 255))
+        draw_rtl(d, (640, 465), "بخش پیرسهراب", font(42, True), (194, 235, 177, 255))
+    else:
+        # Title and description sit over the full image, not inside a slide panel.
+        d.rounded_rectangle((65, 485, 1215, 675), radius=30,
+                            fill=(0, 0, 0, 158), outline=(255, 255, 255, 60), width=2)
+        draw_rtl(d, (640, 530), title, font(39, True), (255, 229, 155, 255))
+        # Wrap by visual pixel width after RTL shaping to prevent broken Persian lines.
+        words = description.replace("\\n", " ").split()
+        lines, line = [], ""
+        max_width = 1050
+        for word in words:
+            candidate = (line + " " + word).strip()
+            shaped = rtl(candidate)
+            if line and d.textbbox((0, 0), shaped, font=font(24))[2] > max_width:
+                lines.append(line)
+                line = word
+            else:
+                line = candidate
+        if line:
+            lines.append(line)
+        if len(lines) > 2:
+            lines = lines[:2]
+        y_positions = [590] if len(lines) == 1 else [575, 620]
+        for part, yy in zip(lines, y_positions):
+            draw_rtl(d, (640, yy), part, font(23), (255, 255, 255, 255))
     return im.convert("RGB")
 
 def make_music(path):
-    rate=44100
-    t=np.arange(rate*DURATION)/rate
-    # Original instrumental ambient tones; no vocals or copyrighted recording.
-    melody=(0.095*np.sin(2*np.pi*220*t)+0.068*np.sin(2*np.pi*277.18*t)+
-            0.058*np.sin(2*np.pi*329.63*t)+0.032*np.sin(2*np.pi*440*t))
-    pulse=0.82+0.18*np.sin(2*np.pi*0.12*t)
-    fade=np.minimum(1,np.minimum(t/2,(DURATION-t)/2)).clip(0,1)
-    signal=melody*pulse*fade
-    with wave.open(path,"wb") as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(rate)
-        w.writeframes((signal*32767).astype("<i2").tobytes())
+    # Warm, gentle instrumental bed: plucked-note melody, soft arpeggios and light pulse.
+    # No vocals, harsh bass drone, or dissonant sustained tones.
+    rate = 44100
+    total = rate * DURATION
+    audio = np.zeros(total, dtype=np.float64)
+    beat = 0.50
+    # Calm major/pentatonic-inspired progression with a repeating lyrical melody.
+    chords = [
+        [220.00, 261.63, 329.63], [196.00, 246.94, 293.66],
+        [174.61, 220.00, 261.63], [196.00, 246.94, 293.66]
+    ]
+    melody = [440.00, 392.00, 329.63, 392.00, 523.25, 440.00, 392.00, 329.63,
+              392.00, 440.00, 392.00, 293.66, 329.63, 392.00, 440.00, 392.00]
+    def pluck(freq, start, dur, amp, bright=1.0):
+        i0 = int(start * rate)
+        n = min(int(dur * rate), total - i0)
+        if n <= 0: return
+        tt = np.arange(n) / rate
+        env = np.exp(-tt * (3.2 if bright else 2.0)) * np.minimum(1.0, tt * 55)
+        tone = (np.sin(2*np.pi*freq*tt) +
+                0.28*np.sin(2*np.pi*freq*2*tt) +
+                0.10*np.sin(2*np.pi*freq*3*tt))
+        audio[i0:i0+n] += amp * env * tone
+    # Soft broken-chord accompaniment, changing every two seconds.
+    for bar in range(int(DURATION / 2) + 1):
+        chord = chords[bar % len(chords)]
+        start = bar * 2.0
+        for k, freq in enumerate(chord):
+            pluck(freq, start + k * 0.22, 1.65, 0.105, bright=False)
+            pluck(freq * 2, start + 1.0 + k * 0.12, 0.85, 0.045, bright=True)
+    # Gentle, memorable upper melody.
+    for step, freq in enumerate(melody * 8):
+        pluck(freq, step * beat, 0.72, 0.115, bright=True)
+    # Very soft warm pulse; deliberately no booming kick or aggressive percussion.
+    for t0 in np.arange(0, DURATION, 1.0):
+        pluck(110.0, t0, 0.22, 0.025, bright=False)
+    fade = np.minimum(1.0, np.minimum(np.arange(total)/rate/2.0,
+                                      (DURATION - np.arange(total)/rate)/2.0)).clip(0, 1)
+    audio *= fade
+    peak = np.max(np.abs(audio)) or 1.0
+    audio = audio / peak * 0.72
+    with wave.open(path, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes((audio * 32767).astype("<i2").tobytes())
 
 def main():
     fruit_specs=[
@@ -261,24 +316,33 @@ def main():
         for item in credits:
             f.write(f"{item['query']}\nپدیدآور: {item['artist']}\nمجوز: {item['license']}\nمنبع: {item['source']}\n\n")
 
-    inputs=[]
+    # Render each scene as a moving 5.4-second shot, then join with a soft
+    # radial/galaxy-like transition instead of hard slide cuts.
+    inputs = []
+    filters = []
     for i in range(len(scenes)):
-        inputs += ["-i",f"frames/scene_{i:02d}.png"]  # one still frame; zoompan creates exactly SCENE_SECONDS of video
-    filters=[]
-    for i in range(len(scenes)):
+        inputs += ["-loop", "1", "-framerate", str(FPS), "-t", str(SCENE_SECONDS),
+                   "-i", f"frames/scene_{i:02d}.png"]
         filters.append(
-          f"[{i}:v]scale=1440:810,zoompan=z='min(zoom+0.0008,1.06)':"
-          f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={FPS*SCENE_SECONDS}:"
-          f"s={W}x{H}:fps={FPS},setsar=1,format=yuv420p[v{i}]"
+            f"[{i}:v]scale=1440:810,zoompan=z='min(zoom+0.00055,1.08)':"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={FPS*SCENE_SECONDS}:"
+            f"s={W}x{H}:fps={FPS},setsar=1,format=yuv420p[v{i}]"
         )
-    concat="".join(f"[v{i}]" for i in range(len(scenes)))+f"concat=n={len(scenes)}:v=1:a=0[vout]"
-    cmd=["ffmpeg","-y",*inputs,"-filter_complex",";".join(filters)+";"+concat,
-         "-map","[vout]","-r",str(FPS),"-c:v","libx264","-preset","medium",
-         "-crf","20","-pix_fmt","yuv420p","-an","video_silent.mp4"]
-    subprocess.run(cmd,check=True)
+    chain = "[v0]"
+    for i in range(1, len(scenes)):
+        offset = i * (SCENE_SECONDS - 0.45)
+        out = f"xf{i}"
+        filters.append(f"{chain}[v{i}]xfade=transition=radial:duration=0.45:offset={offset:.2f}[{out}]")
+        chain = f"[{out}]"
+    cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filters),
+           "-map", chain, "-t", str(DURATION), "-r", str(FPS),
+           "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+           "-pix_fmt", "yuv420p", "-an", "video_silent.mp4"]
+    subprocess.run(cmd, check=True)
     make_music("original_ambient.wav")
-    subprocess.run(["ffmpeg","-y","-i","video_silent.mp4","-i","original_ambient.wav",
-      "-c:v","copy","-c:a","aac","-b:a","160k","-shortest","-movflags","+faststart",OUT],check=True)
+    subprocess.run(["ffmpeg", "-y", "-i", "video_silent.mp4", "-i", "original_ambient.wav",
+      "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest",
+      "-movflags", "+faststart", OUT], check=True)
     print(f"Created {OUT} with {len(scenes)} scenes, duration {len(scenes)*SCENE_SECONDS}s")
 
 if __name__=="__main__": main()
