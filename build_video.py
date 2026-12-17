@@ -162,59 +162,75 @@ def gradient():
     return im
 
 def make_scene(index, title, description, photo=None, kicker="کشاورزی و ظرفیت‌های پیرسهراب"):
-    # Full-frame cinematic composition: no side-by-side slide/card layout.
+    # Blue futuristic AI look inspired by the user's reference: digital racks,
+    # glowing network links, cool blue light and a clean Persian subtitle strip.
     if photo and os.path.exists(photo):
-        im = cover_photo(photo, (W, H)).convert("RGBA")
+        base = cover_photo(photo, (W, H)).convert("RGBA")
     else:
-        im = gradient().convert("RGBA")
-    # Dark cinematic veil and subtle vignette keep Persian text readable.
-    shade = Image.new("RGBA", (W, H), (0, 0, 0, 72))
+        base = gradient().convert("RGBA")
+
+    # Cool blue cinematic grade, while retaining the actual agricultural image.
+    blue = Image.new("RGBA", (W, H), (0, 38, 92, 92))
+    im = Image.alpha_composite(base, blue)
+    shade = Image.new("RGBA", (W, H), (0, 8, 24, 50))
     im = Image.alpha_composite(im, shade)
-    vignette = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    vd = ImageDraw.Draw(vignette)
-    vd.rectangle((0, 0, W, 115), fill=(0, 0, 0, 65))
-    vd.rectangle((0, 475, W, H), fill=(0, 0, 0, 150))
-    im = Image.alpha_composite(im, vignette)
     d = ImageDraw.Draw(im, "RGBA")
 
-    # Fine glowing particles add a subtle celestial atmosphere without obscuring imagery.
-    for n in range(34):
-        x = (n * 197 + index * 83) % W
-        y = (n * 113 + index * 47) % H
-        r = 1 + (n % 3)
-        d.ellipse((x-r, y-r, x+r, y+r), fill=(225, 238, 255, 115))
+    # Abstract server-rack columns in the distance, softened so fruit/field imagery stays visible.
+    for x in range(-10, W + 10, 155):
+        d.rounded_rectangle((x, 35, x + 116, 492), radius=9,
+                            outline=(70, 165, 255, 68), width=5)
+        for yy in (88, 178, 268, 358):
+            d.rounded_rectangle((x + 18, yy, x + 82, yy + 7), radius=3,
+                                fill=(0, 205, 255, 105))
+            d.ellipse((x + 91, yy - 1, x + 98, yy + 6),
+                      fill=(150, 230, 255, 145))
+
+    # Luminous AI network mesh: connected nodes with subtle glow.
+    nodes = []
+    for n in range(24):
+        x = 35 + ((n * 173 + index * 61) % (W - 70))
+        y = 55 + ((n * 97 + index * 43) % 395)
+        nodes.append((x, y))
+    for n, (x, y) in enumerate(nodes):
+        for j in (1, 3):
+            if n + j < len(nodes):
+                d.line((x, y, nodes[n+j][0], nodes[n+j][1]),
+                       fill=(95, 205, 255, 62), width=2)
+    for n, (x, y) in enumerate(nodes):
+        r = 3 + (n % 3)
+        d.ellipse((x-r-5, y-r-5, x+r+5, y+r+5), fill=(40, 160, 255, 38))
+        d.ellipse((x-r, y-r, x+r, y+r), fill=(210, 245, 255, 220))
 
     if index == 0:
-        # Dedicated title frame: three clean, separate RTL lines.
-        d.rounded_rectangle((145, 145, 1135, 565), radius=42,
-                            fill=(3, 17, 29, 158), outline=(255, 255, 255, 105), width=2)
-        draw_rtl(d, (640, 235), "بسم الله الرحمن الرحیم", font(48, True), (255, 239, 190, 255))
-        draw_rtl(d, (640, 355), "موضوع: هوش مصنوعی در کشاورزی", font(43, True), (255, 255, 255, 255))
-        draw_rtl(d, (640, 465), "بخش پیرسهراب", font(42, True), (194, 235, 177, 255))
+        # Opening title in three separate, properly shaped Persian lines.
+        d.rounded_rectangle((120, 115, 1160, 545), radius=30,
+                            fill=(2, 16, 38, 188), outline=(80, 190, 255, 150), width=2)
+        draw_rtl(d, (640, 210), "بسم الله الرحمن الرحیم", font(48, True), (255, 255, 255, 255))
+        draw_rtl(d, (640, 335), "موضوع: هوش مصنوعی در کشاورزی", font(43, True), (235, 248, 255, 255))
+        draw_rtl(d, (640, 455), "بخش پیرسهراب", font(42, True), (115, 220, 255, 255))
     else:
-        # Title and description sit over the full image, not inside a slide panel.
-        d.rounded_rectangle((65, 485, 1215, 675), radius=30,
-                            fill=(0, 0, 0, 158), outline=(255, 255, 255, 60), width=2)
-        draw_rtl(d, (640, 530), title, font(39, True), (255, 229, 155, 255))
-        # Wrap by visual pixel width after RTL shaping to prevent broken Persian lines.
+        # Bottom caption strip similar to the reference frame.
+        d.rectangle((0, 505, W, H), fill=(0, 8, 25, 205))
+        d.rectangle((0, 505, W, 510), fill=(0, 190, 255, 205))
+        draw_rtl(d, (640, 550), title, font(37, True), (255, 255, 255, 255))
         words = description.replace("\\n", " ").split()
         lines, line = [], ""
-        max_width = 1050
+        max_width = 1120
+        desc_font = font(23)
         for word in words:
             candidate = (line + " " + word).strip()
-            shaped = rtl(candidate)
-            if line and d.textbbox((0, 0), shaped, font=font(24))[2] > max_width:
+            if line and d.textbbox((0, 0), rtl(candidate), font=desc_font)[2] > max_width:
                 lines.append(line)
                 line = word
             else:
                 line = candidate
         if line:
             lines.append(line)
-        if len(lines) > 2:
-            lines = lines[:2]
-        y_positions = [590] if len(lines) == 1 else [575, 620]
-        for part, yy in zip(lines, y_positions):
-            draw_rtl(d, (640, yy), part, font(23), (255, 255, 255, 255))
+        lines = lines[:2]
+        positions = [605] if len(lines) == 1 else [590, 635]
+        for part, yy in zip(lines, positions):
+            draw_rtl(d, (640, yy), part, desc_font, (238, 248, 255, 255))
     return im.convert("RGB")
 
 def make_music(path):
@@ -332,7 +348,7 @@ def main():
     for i in range(1, len(scenes)):
         offset = i * (SCENE_SECONDS - 0.45)
         out = f"xf{i}"
-        filters.append(f"{chain}[v{i}]xfade=transition=radial:duration=0.45:offset={offset:.2f}[{out}]")
+        filters.append(f"{chain}[v{i}]xfade=transition=fade:duration=0.45:offset={offset:.2f}[{out}]")
         chain = f"[{out}]"
     cmd = ["ffmpeg", "-y", *inputs, "-filter_complex", ";".join(filters),
            "-map", chain, "-t", str(DURATION), "-r", str(FPS),
